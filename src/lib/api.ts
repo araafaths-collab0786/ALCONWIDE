@@ -47,7 +47,10 @@ export async function apiRequest<T>(
         ? data.error
         : '';
     if (!msg) {
-      if (response.status === 502 || response.status === 503 || response.status === 504) {
+      if (response.status === 404 && path.startsWith('/api/')) {
+        msg =
+          'The backend service is unavailable on this link (404). Please open the live app URL or try again after the server restarts.';
+      } else if (response.status === 502 || response.status === 503 || response.status === 504) {
         msg = 'The server is temporarily unavailable. Please wait a moment and try again.';
       } else {
         msg = `Request failed (${response.status}). Please try again.`;

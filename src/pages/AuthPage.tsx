@@ -62,6 +62,7 @@ export function AuthPage({
   const loadColleges = async (retriesLeft = 1) => {
     setCollegesLoading(true);
     setCollegesError(null);
+    let retrying = false;
     try {
       const res = await apiRequest<{ colleges: CollegeOption[] }>('/api/public/showcase');
       const list = Array.isArray(res.colleges) ? res.colleges : [];
@@ -72,16 +73,21 @@ export function AuthPage({
         }
         return prev;
       });
-    } catch {
+    } catch (err) {
       if (retriesLeft > 0) {
+        retrying = true;
         setTimeout(() => {
           loadColleges(retriesLeft - 1);
         }, 1200);
         return;
       }
-      setCollegesError('Could not load the college list right now.');
+      setCollegesError(
+        err instanceof Error ? err.message : 'Could not load the college list right now.',
+      );
     } finally {
-      setCollegesLoading(false);
+      if (!retrying) {
+        setCollegesLoading(false);
+      }
     }
   };
 
