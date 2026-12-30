@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, CheckCircle2, Mail, MapPin } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowRight, Building2, CheckCircle2, Mail, MapPin, Plus } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
-import type { AlumnusSummary, AppPage, AuthUser } from '../types.ts';
+import type { AlumnusSummary, AppPage, AuthUser, CollegeOption } from '../types.ts';
 import { Avatar } from '../components/Avatar.tsx';
+import { AddCollegeModal } from '../components/AddCollegeModal.tsx';
 
 interface HomePageProps {
   user: AuthUser | null;
@@ -12,6 +13,8 @@ interface HomePageProps {
 }
 
 interface ShowcaseResponse {
+  colleges?: CollegeOption[];
+  scopedCollegeName?: string | null;
   featuredAlumni: AlumnusSummary[];
   counts: {
     alumniCount: number;
@@ -39,13 +42,20 @@ export function HomePage({
     text: string;
   } | null>(null);
 
-  useEffect(() => {
+  const [showAddCollege, setShowAddCollege] = useState(false);
+  const [collegeAddedNotice, setCollegeAddedNotice] = useState<string | null>(null);
+
+  const loadShowcase = useCallback(() => {
     apiRequest<ShowcaseResponse>('/api/public/showcase')
       .then(setShowcase)
       .catch(() => {
         // Keep page clean if showcase request fails momentarily
       });
   }, []);
+
+  useEffect(() => {
+    loadShowcase();
+  }, [loadShowcase, user?.id, user?.collegeId]);
 
   const handleContactSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,10 +103,18 @@ export function HomePage({
             <div className="mt-8 flex flex-wrap items-center gap-4">
               <button
                 type="button"
-                onClick={() => onNavigate(user?.role === 'student' ? 'explore' : 'auth')}
+                onClick={() =>
+                  onNavigate(
+                    user?.role === 'student'
+                      ? 'explore'
+                      : user?.role === 'alumni'
+                        ? 'appointments'
+                        : 'auth',
+                  )
+                }
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-[#6C151E] text-[#F5DABF] text-sm font-semibold hover:bg-[#520F16] transition-colors whitespace-nowrap cursor-pointer"
               >
-                Explore Alumni
+                {user?.role === 'alumni' ? 'Manage Schedule' : 'Explore Alumni'}
                 <ArrowRight className="h-4 w-4" />
               </button>
               <button
@@ -237,25 +255,49 @@ export function HomePage({
         <div className="max-w-7xl mx-auto px-5 sm:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <p className="text-sm font-medium text-[#0F3D3A]">Featured Alumni</p>
+              <p className="text-sm font-medium text-[#0F3D3A]">
+                {showcase?.scopedCollegeName
+                  ? `Alumni from ${showcase.scopedCollegeName}`
+                  : 'Featured Alumni'}
+              </p>
               <h2
                 className="mt-2 font-serif font-bold text-[#6C151E]"
                 style={{ fontSize: 'clamp(1.9rem, 3vw, 2.6rem)' }}
               >
-                Mentors ready to share their experience.
+                {showcase?.scopedCollegeName
+                  ? 'Mentors from your college ready to guide you.'
+                  : 'Mentors ready to share their experience.'}
               </h2>
             </div>
             <button
               type="button"
-              onClick={() => onNavigate(user?.role === 'student' ? 'explore' : 'auth')}
+              onClick={() =>
+                onNavigate(
+                  user?.role === 'student'
+                    ? 'explore'
+                    : user?.role === 'alumni'
+                      ? 'connections'
+                      : 'auth',
+                )
+              }
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0F3D3A] hover:text-[#6C151E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              View full directory
+              {user?.role === 'alumni' ? 'View student connections' : 'View full directory'}
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          {featuredAlumni.length === 0 && showcase?.scopedCollegeName ? (
+            <div className="mt-12 bg-[#FBF3EA] border border-[#D8B693] rounded-2xl p-10 text-center">
+              <p className="font-serif text-xl font-semibold text-[#0F3D3A]">
+                No alumni mentors registered yet for {showcase.scopedCollegeName}
+              </p>
+              <p className="mt-2 text-sm text-[#5C403B]">
+                Share this platform with graduates from your college so they can join and connect with students here.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {featuredAlumni.map((alumnus, idx) => (
               <article
                 key={alumnus.userId}
@@ -299,6 +341,7 @@ export function HomePage({
               </article>
             ))}
           </div>
+          )}
         </div>
       </section>
 
@@ -340,6 +383,66 @@ export function HomePage({
           </div>
         </section>
       )}
+
+      {/* Registered Partner Colleges Section */}
+      <section className="max-w-7xl mx-auto px-5 sm:px-8 py-16 lg:py-20 border-t border-[#DFC09F]">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="text-sm font-medium text-[#0F3D3A]">Partner Campuses</p>
+            <h2
+              className="mt-2 font-serif font-bold text-[#6C151E]"
+              style={{ fontSize: 'clamp(1.75rem, 2.8vw, 2.4rem)', textWrap: 'balance' }}
+            >
+              Registered Partner Colleges
+            </h2>
+            <p className="mt-2 text-sm text-[#4E332D]">
+              Students and alumni from these institutions can verify their campus affiliation and
+              connect inside their own private college network.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCollegeAddedNotice(null);
+              setShowAddCollege(true);
+            }}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0F3D3A] text-[#F5DABF] text-sm font-semibold hover:bg-[#0A2B29] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            Add College
+          </button>
+        </div>
+
+        {collegeAddedNotice && (
+          <div className="mt-6 flex items-center gap-2 rounded-lg bg-[#0F3D3A]/10 px-4 py-3 text-sm text-[#0F3D3A]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{collegeAddedNotice}</span>
+          </div>
+        )}
+
+        <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {(showcase?.colleges ?? []).map((college) => (
+            <div
+              key={college.id}
+              className="bg-[#FAF0E4] border border-[#D8B693] rounded-2xl p-5 flex items-start gap-3.5"
+            >
+              <div className="h-10 w-10 rounded-xl bg-[#0F3D3A] text-[#F5DABF] flex items-center justify-center shrink-0">
+                <Building2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-serif text-lg font-semibold text-[#2B1714] leading-snug">
+                  {college.name}
+                </h3>
+                {(college.city || college.domain) && (
+                  <p className="mt-1 text-xs text-[#5C403B]">
+                    {[college.city, college.domain].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       {/* Contact Section */}
       <section id="contact" className="bg-[#FAF0E4] border-t border-[#DFC09F] py-20 lg:py-24">
@@ -456,6 +559,19 @@ export function HomePage({
           </div>
         </div>
       </section>
+
+      {showAddCollege && (
+        <AddCollegeModal
+          onClose={() => setShowAddCollege(false)}
+          onAdded={(created) => {
+            setShowAddCollege(false);
+            setCollegeAddedNotice(
+              `${created.name} is now registered as a partner college. Students and alumni can select it during signup.`,
+            );
+            loadShowcase();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -53,11 +53,33 @@ export const alumniProfileUpdateSchema = z.object({
 export const studentProfileUpdateSchema = z.object({
   fullName: z.string().trim().min(2).max(120),
   department: z.string().trim().min(2).max(100),
-  graduationYear: z.coerce.number().int().min(2020).max(2035),
+  graduationYear: z.coerce.number().int().min(1960).max(2035),
   bio: z.string().trim().max(1500).default(''),
   careerInterests: z.string().trim().max(500).default(''),
   linkedinUrl: z.string().trim().max(300).optional().nullable(),
   avatarUrl: z.string().trim().max(500).optional().nullable(),
+});
+
+export const registerCollegeSchema = z.object({
+  name: z.string().trim().min(3, 'Enter the official college name').max(160),
+  city: z.string().trim().max(100).optional().nullable(),
+  domain: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .nullable()
+    .refine(
+      (val) => !val || /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(val.replace(/^@/, '')),
+      'Enter a valid domain such as ksrce.ac.in',
+    ),
+});
+
+export const updateSlotSchema = z.object({
+  slotDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format').optional(),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM time format').optional(),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM time format').optional(),
+  isUnavailable: z.boolean().optional(),
 });
 
 export const createSlotsSchema = z.object({

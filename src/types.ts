@@ -26,6 +26,7 @@ export interface CollegeOption {
   id: number;
   name: string;
   city: string | null;
+  domain?: string | null;
 }
 
 export interface AlumnusSummary {
@@ -47,12 +48,28 @@ export interface AlumnusSummary {
   openSlotsCount?: number;
 }
 
+export interface StudentSummary {
+  userId: number;
+  fullName: string;
+  collegeName: string;
+  department: string;
+  graduationYear: number;
+  avatarUrl: string | null;
+  collegeEmailVerified: boolean;
+  bio: string;
+  careerInterests: string;
+  linkedinUrl: string | null;
+  conversationId?: number | null;
+  appointmentCount?: number;
+}
+
 export interface AvailabilitySlot {
   id: number;
   slotDate: string;
   startTime: string;
   endTime: string;
   isBooked: boolean;
+  isUnavailable?: boolean;
   requestedByMe?: boolean;
   booking?: {
     slotId: number;

@@ -33,7 +33,8 @@ export function VideoCallModal({
     let cancelled = false;
     setLoading(true);
     setError('');
-    apiRequest<MeetingDetails>(`/api/appointments/${appointmentId}/meeting`)
+    const tzOffset = new Date().getTimezoneOffset();
+    apiRequest<MeetingDetails>(`/api/appointments/${appointmentId}/meeting?tzOffset=${tzOffset}`)
       .then((data) => {
         if (!cancelled) setMeeting(data);
       })

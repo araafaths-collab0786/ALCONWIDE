@@ -37,11 +37,13 @@ import {
   createSlotsSchema,
   googleOnboardingSchema,
   loginSchema,
+  registerCollegeSchema,
   registerSchema,
   rescheduleRequestSchema,
   sendMessageSchema,
   studentProfileUpdateSchema,
   alumniProfileUpdateSchema,
+  updateSlotSchema,
 } from './src/lib/validation.ts';
 import {
   type AuthRequest,
@@ -118,13 +120,13 @@ function clearSessionCookie(res: Response) {
 }
 
 async function resolveOrCreateCollege(collegeName: string, email: string) {
-  const trimmed = collegeName.trim();
+  const normalized = collegeName.replace(/\s+/g, ' ').trim();
   const domain = normalizeDomain(email);
 
   const existing = await db
     .select()
     .from(colleges)
-    .where(sql`lower(${colleges.name}) = lower(${trimmed})`)
+    .where(sql`lower(regexp_replace(trim(${colleges.name}), '\\s+', ' ', 'g')) = lower(${normalized})`)
     .limit(1);
 
   if (existing[0]) {
@@ -139,7 +141,7 @@ async function resolveOrCreateCollege(collegeName: string, email: string) {
   const [created] = await db
     .insert(colleges)
     .values({
-      name: trimmed,
+      name: normalized,
       domain: isAcademicDomain ? domain : null,
       city: null,
     })
@@ -173,10 +175,37 @@ async function createAndEmitNotification(params: {
   return row;
 }
 
-function computeMeetingWindow(scheduledDate: string, startTime: string, endTime: string) {
-  // Interpret scheduledDate + startTime / endTime in UTC-offset-agnostic local ISO parsing fallback
-  const startMs = Date.parse(`${scheduledDate}T${startTime}:00`);
-  const endMs = Date.parse(`${scheduledDate}T${endTime}:00`);
+function parseTzOffset(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return 0;
+  return Math.max(-840, Math.min(840, Math.round(num)));
+}
+
+function computeMeetingWindow(
+  scheduledDate: string,
+  startTime: string,
+  endTime: string,
+  tzOffsetMinutes = 0,
+) {
+  const dateParts = scheduledDate.split('-').map(Number);
+  const startParts = startTime.split(':').map(Number);
+  const endParts = endTime.split(':').map(Number);
+  if (
+    dateParts.length !== 3 ||
+    startParts.length < 2 ||
+    endParts.length < 2 ||
+    dateParts.some(Number.isNaN) ||
+    startParts.some(Number.isNaN) ||
+    endParts.some(Number.isNaN)
+  ) {
+    return { state: 'upcoming' as const, canJoin: false };
+  }
+  const [y, m, d] = dateParts;
+  const [sh, sm] = startParts;
+  const [eh, em] = endParts;
+  const clampedOffset = Math.max(-840, Math.min(840, Math.round(tzOffsetMinutes)));
+  const startMs = Date.UTC(y, m - 1, d, sh, sm) + clampedOffset * 60 * 1000;
+  const endMs = Date.UTC(y, m - 1, d, eh, em) + clampedOffset * 60 * 1000;
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
     return { state: 'upcoming' as const, canJoin: false };
   }
@@ -303,10 +332,15 @@ io.on('connection', (socket) => {
 // =========================================================================
 // Public Routes (Landing Page showcase & contact form)
 // =========================================================================
-app.get('/api/public/showcase', async (_req: Request, res: Response) => {
+app.get('/api/public/showcase', async (req: Request, res: Response) => {
   try {
+    const { token } = extractTokenFromRequest(req);
+    const resolved = token ? await resolveTokenToIdentity(token) : { user: null };
+    const scopedCollegeId = resolved.user?.collegeId ?? null;
+    const scopedCollegeName = resolved.user?.collegeName ?? null;
+
     const collegeRows = await db
-      .select({ id: colleges.id, name: colleges.name, city: colleges.city })
+      .select({ id: colleges.id, name: colleges.name, city: colleges.city, domain: colleges.domain })
       .from(colleges)
       .orderBy(asc(colleges.id));
 
@@ -330,8 +364,12 @@ app.get('/api/public/showcase', async (_req: Request, res: Response) => {
       .from(alumniProfiles)
       .innerJoin(users, eq(alumniProfiles.userId, users.id))
       .innerJoin(colleges, eq(alumniProfiles.collegeId, colleges.id))
-      .where(eq(alumniProfiles.isFeatured, true))
-      .orderBy(asc(alumniProfiles.id))
+      .where(
+        scopedCollegeId !== null
+          ? eq(alumniProfiles.collegeId, scopedCollegeId)
+          : eq(alumniProfiles.isFeatured, true),
+      )
+      .orderBy(desc(alumniProfiles.isFeatured), asc(alumniProfiles.id))
       .limit(4);
 
     const profileIds = featuredRows.map((r) => r.profileId);
@@ -340,17 +378,42 @@ app.get('/api/public/showcase', async (_req: Request, res: Response) => {
 
     const [alumniCountRow] = await db
       .select({ count: sql<number>`count(*)::int` })
-      .from(alumniProfiles);
+      .from(alumniProfiles)
+      .where(
+        scopedCollegeId !== null ? eq(alumniProfiles.collegeId, scopedCollegeId) : sql`true`,
+      );
     const [collegeCountRow] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(colleges);
-    const [slotCountRow] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(availabilitySlots)
-      .where(eq(availabilitySlots.isBooked, false));
+    const today = new Date().toISOString().slice(0, 10);
+    const [slotCountRow] =
+      scopedCollegeId !== null
+        ? await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(availabilitySlots)
+            .innerJoin(users, eq(availabilitySlots.alumniUserId, users.id))
+            .where(
+              and(
+                eq(users.collegeId, scopedCollegeId),
+                eq(availabilitySlots.isBooked, false),
+                eq(availabilitySlots.isUnavailable, false),
+                sql`${availabilitySlots.slotDate} >= ${today}`,
+              ),
+            )
+        : await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(availabilitySlots)
+            .where(
+              and(
+                eq(availabilitySlots.isBooked, false),
+                eq(availabilitySlots.isUnavailable, false),
+                sql`${availabilitySlots.slotDate} >= ${today}`,
+              ),
+            );
 
     res.json({
       colleges: collegeRows,
+      scopedCollegeName,
       featuredAlumni: featuredRows.map((r) => ({
         userId: r.userId,
         fullName: r.fullName,
@@ -391,6 +454,62 @@ app.post('/api/public/contact', async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Failed to save contact message:', error);
     res.status(500).json({ error: 'Could not send your message. Please try again.' });
+  }
+});
+
+app.post('/api/public/colleges', async (req: Request, res: Response) => {
+  const parsed = registerCollegeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid college details.' });
+    return;
+  }
+
+  const normalizedName = parsed.data.name.replace(/\s+/g, ' ').trim();
+  const normalizedCity = parsed.data.city?.replace(/\s+/g, ' ').trim() || null;
+  const normalizedDomain = parsed.data.domain
+    ? parsed.data.domain.trim().replace(/^@/, '').toLowerCase()
+    : null;
+
+  try {
+    const existing = await db
+      .select({ id: colleges.id, name: colleges.name })
+      .from(colleges)
+      .where(
+        sql`lower(regexp_replace(trim(${colleges.name}), '\\s+', ' ', 'g')) = lower(${normalizedName})`,
+      )
+      .limit(1);
+
+    if (existing[0]) {
+      res.status(409).json({
+        error: `${existing[0].name} is already a registered partner college.`,
+      });
+      return;
+    }
+
+    const [created] = await db
+      .insert(colleges)
+      .values({
+        name: normalizedName,
+        city: normalizedCity,
+        domain: normalizedDomain,
+      })
+      .returning({
+        id: colleges.id,
+        name: colleges.name,
+        city: colleges.city,
+        domain: colleges.domain,
+      });
+
+    res.status(201).json({ college: created });
+  } catch (error) {
+    const pgCode = (error as { code?: string; cause?: { code?: string } })?.code ||
+      (error as { cause?: { code?: string } })?.cause?.code;
+    if (pgCode === '23505') {
+      res.status(409).json({ error: 'This college is already registered.' });
+      return;
+    }
+    console.error('Failed to register college:', error);
+    res.status(500).json({ error: 'Unable to register college right now. Please try again.' });
   }
 });
 
@@ -1031,6 +1150,7 @@ app.get('/api/alumni', requireAuth, async (req: AuthRequest, res: Response) => {
           and(
             inArray(availabilitySlots.alumniUserId, alumniUserIds),
             eq(availabilitySlots.isBooked, false),
+            eq(availabilitySlots.isUnavailable, false),
             sql`${availabilitySlots.slotDate} >= ${today}`,
           ),
         )
@@ -1158,6 +1278,7 @@ app.get('/api/alumni/:userId', requireAuth, async (req: AuthRequest, res: Respon
         startTime: availabilitySlots.startTime,
         endTime: availabilitySlots.endTime,
         isBooked: availabilitySlots.isBooked,
+        isUnavailable: availabilitySlots.isUnavailable,
       })
       .from(availabilitySlots)
       .where(
@@ -1212,6 +1333,164 @@ app.get('/api/alumni/:userId', requireAuth, async (req: AuthRequest, res: Respon
 });
 
 // =========================================================================
+// Same-College Student Directory & Maintained Profiles (Alumni View)
+// =========================================================================
+app.get(
+  '/api/students',
+  requireAuth,
+  requireRole('alumni'),
+  async (req: AuthRequest, res: Response) => {
+    const authUser = req.authUser!;
+    try {
+      const studentRows = await db
+        .select({
+          userId: users.id,
+          fullName: users.fullName,
+          collegeName: colleges.name,
+          department: users.department,
+          graduationYear: users.graduationYear,
+          avatarUrl: users.avatarUrl,
+          collegeEmailVerified: users.collegeEmailVerified,
+          bio: studentProfiles.bio,
+          careerInterests: studentProfiles.careerInterests,
+          linkedinUrl: studentProfiles.linkedinUrl,
+        })
+        .from(users)
+        .innerJoin(colleges, eq(users.collegeId, colleges.id))
+        .leftJoin(studentProfiles, eq(studentProfiles.userId, users.id))
+        .where(and(eq(users.collegeId, authUser.collegeId), eq(users.role, 'student')))
+        .orderBy(asc(users.fullName));
+
+      const convRows = await db
+        .select({
+          id: privateConversations.id,
+          studentUserId: privateConversations.studentUserId,
+        })
+        .from(privateConversations)
+        .where(eq(privateConversations.alumniUserId, authUser.id));
+
+      const convMap = new Map(convRows.map((c) => [c.studentUserId, c.id]));
+
+      const apptCounts = await db
+        .select({
+          studentUserId: confirmedAppointments.studentUserId,
+          count: sql<number>`count(*)::int`,
+        })
+        .from(confirmedAppointments)
+        .where(eq(confirmedAppointments.alumniUserId, authUser.id))
+        .groupBy(confirmedAppointments.studentUserId);
+
+      const apptMap = new Map(apptCounts.map((a) => [a.studentUserId, a.count]));
+
+      res.json({
+        collegeName: authUser.collegeName,
+        students: studentRows.map((s) => ({
+          userId: s.userId,
+          fullName: s.fullName,
+          collegeName: s.collegeName,
+          department: s.department,
+          graduationYear: s.graduationYear,
+          avatarUrl: s.avatarUrl,
+          collegeEmailVerified: s.collegeEmailVerified,
+          bio: s.bio ?? '',
+          careerInterests: s.careerInterests ?? '',
+          linkedinUrl: s.linkedinUrl ?? null,
+          conversationId: convMap.get(s.userId) ?? null,
+          appointmentCount: apptMap.get(s.userId) ?? 0,
+        })),
+      });
+    } catch (error) {
+      console.error('Failed to list college students:', error);
+      res.status(500).json({ error: 'Unable to load students from your college.' });
+    }
+  },
+);
+
+app.get(
+  '/api/students/:userId',
+  requireAuth,
+  requireRole('alumni'),
+  async (req: AuthRequest, res: Response) => {
+    const authUser = req.authUser!;
+    const targetUserId = Number(req.params['userId']);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      res.status(400).json({ error: 'Invalid student ID.' });
+      return;
+    }
+
+    try {
+      const [row] = await db
+        .select({
+          userId: users.id,
+          collegeId: users.collegeId,
+          fullName: users.fullName,
+          collegeName: colleges.name,
+          department: users.department,
+          graduationYear: users.graduationYear,
+          avatarUrl: users.avatarUrl,
+          collegeEmailVerified: users.collegeEmailVerified,
+          bio: studentProfiles.bio,
+          careerInterests: studentProfiles.careerInterests,
+          linkedinUrl: studentProfiles.linkedinUrl,
+        })
+        .from(users)
+        .innerJoin(colleges, eq(users.collegeId, colleges.id))
+        .leftJoin(studentProfiles, eq(studentProfiles.userId, users.id))
+        .where(and(eq(users.id, targetUserId), eq(users.role, 'student')))
+        .limit(1);
+
+      if (!row) {
+        res.status(404).json({ error: 'Student profile not found.' });
+        return;
+      }
+      if (row.collegeId !== authUser.collegeId) {
+        res.status(403).json({
+          error: 'You can only view student profiles from your own registered college.',
+        });
+        return;
+      }
+
+      const history = await db
+        .select({
+          id: confirmedAppointments.id,
+          scheduledDate: confirmedAppointments.scheduledDate,
+          startTime: confirmedAppointments.startTime,
+          endTime: confirmedAppointments.endTime,
+          topic: confirmedAppointments.topic,
+          status: confirmedAppointments.status,
+        })
+        .from(confirmedAppointments)
+        .where(
+          and(
+            eq(confirmedAppointments.studentUserId, row.userId),
+            eq(confirmedAppointments.alumniUserId, authUser.id),
+          ),
+        )
+        .orderBy(desc(confirmedAppointments.scheduledDate));
+
+      res.json({
+        student: {
+          userId: row.userId,
+          fullName: row.fullName,
+          collegeName: row.collegeName,
+          department: row.department,
+          graduationYear: row.graduationYear,
+          avatarUrl: row.avatarUrl,
+          collegeEmailVerified: row.collegeEmailVerified,
+          bio: row.bio ?? '',
+          careerInterests: row.careerInterests ?? '',
+          linkedinUrl: row.linkedinUrl ?? null,
+        },
+        appointments: history,
+      });
+    } catch (error) {
+      console.error('Failed to load student detail:', error);
+      res.status(500).json({ error: 'Unable to load student profile.' });
+    }
+  },
+);
+
+// =========================================================================
 // Alumni Availability Management
 // =========================================================================
 app.get(
@@ -1228,6 +1507,7 @@ app.get(
           startTime: availabilitySlots.startTime,
           endTime: availabilitySlots.endTime,
           isBooked: availabilitySlots.isBooked,
+          isUnavailable: availabilitySlots.isUnavailable,
         })
         .from(availabilitySlots)
         .where(eq(availabilitySlots.alumniUserId, authUser.id))
@@ -1304,6 +1584,85 @@ app.post(
   },
 );
 
+app.put(
+  '/api/availability/:id',
+  requireAuth,
+  requireRole('alumni'),
+  async (req: AuthRequest, res: Response) => {
+    const authUser = req.authUser!;
+    const slotId = Number(req.params['id']);
+    if (!Number.isInteger(slotId) || slotId <= 0) {
+      res.status(400).json({ error: 'Invalid slot ID.' });
+      return;
+    }
+
+    const parsed = updateSlotSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid slot update.' });
+      return;
+    }
+
+    try {
+      const [existing] = await db
+        .select()
+        .from(availabilitySlots)
+        .where(eq(availabilitySlots.id, slotId))
+        .limit(1);
+
+      if (!existing || existing.alumniUserId !== authUser.id) {
+        res.status(404).json({ error: 'Availability slot not found.' });
+        return;
+      }
+
+      if (existing.isBooked) {
+        res.status(409).json({
+          error: 'This slot is already booked. Cancel the appointment before editing it.',
+        });
+        return;
+      }
+
+      const nextDate = parsed.data.slotDate ?? existing.slotDate;
+      const nextStart = parsed.data.startTime ?? existing.startTime;
+      const nextEnd = parsed.data.endTime ?? existing.endTime;
+      const nextUnavailable = parsed.data.isUnavailable ?? existing.isUnavailable;
+
+      if (nextEnd <= nextStart) {
+        res.status(400).json({ error: 'End time must be after start time.' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(availabilitySlots)
+        .set({
+          slotDate: nextDate,
+          startTime: nextStart,
+          endTime: nextEnd,
+          isUnavailable: nextUnavailable,
+        })
+        .where(eq(availabilitySlots.id, slotId))
+        .returning({
+          id: availabilitySlots.id,
+          slotDate: availabilitySlots.slotDate,
+          startTime: availabilitySlots.startTime,
+          endTime: availabilitySlots.endTime,
+          isBooked: availabilitySlots.isBooked,
+          isUnavailable: availabilitySlots.isUnavailable,
+        });
+
+      res.json({ slot: updated });
+    } catch (error) {
+      const pgCode = (error as { code?: string; cause?: { code?: string } })?.code ||
+        (error as { cause?: { code?: string } })?.cause?.code;
+      if (pgCode === '23505') {
+        res.status(409).json({ error: 'You already have a slot at that date and time.' });
+        return;
+      }
+      console.error('Failed to update availability slot:', error);
+      res.status(500).json({ error: 'Unable to update availability slot.' });
+    }
+  },
+);
+
 app.delete(
   '/api/availability/:id',
   requireAuth,
@@ -1372,6 +1731,9 @@ app.post(
         if (slot.isBooked) {
           throw new Error('SLOT_BOOKED');
         }
+        if (slot.isUnavailable) {
+          throw new Error('SLOT_UNAVAILABLE');
+        }
 
         const [alumniUser] = await tx
           .select()
@@ -1432,6 +1794,10 @@ app.post(
       }
       if (code === 'SLOT_BOOKED') {
         res.status(409).json({ error: 'This slot has already been booked by another student.' });
+        return;
+      }
+      if (code === 'SLOT_UNAVAILABLE') {
+        res.status(409).json({ error: 'This slot has been marked unavailable by the alumnus.' });
         return;
       }
       if (code === 'COLLEGE_MISMATCH') {
@@ -1516,8 +1882,9 @@ app.get('/api/appointments', requireAuth, async (req: AuthRequest, res: Response
       )
       .orderBy(asc(confirmedAppointments.scheduledDate), asc(confirmedAppointments.startTime));
 
+    const tzOffset = parseTzOffset(req.query['tzOffset']);
     const enrichedConfirmed = confirmedRows.map((c) => {
-      const window = computeMeetingWindow(c.scheduledDate, c.startTime, c.endTime);
+      const window = computeMeetingWindow(c.scheduledDate, c.startTime, c.endTime, tzOffset);
       return {
         ...c,
         callWindowState: c.status === 'confirmed' ? window.state : 'ended',
@@ -1566,7 +1933,7 @@ app.post(
           .where(eq(availabilitySlots.id, reqRow.slotId))
           .for('update');
 
-        if (!slot || slot.isBooked) {
+        if (!slot || slot.isBooked || slot.isUnavailable) {
           throw new Error('SLOT_TAKEN');
         }
 
@@ -1675,7 +2042,7 @@ app.post(
         return;
       }
       if (code === 'SLOT_TAKEN') {
-        res.status(409).json({ error: 'This slot has already been booked.' });
+        res.status(409).json({ error: 'This slot is already booked or marked unavailable.' });
         return;
       }
       console.error('Failed to accept appointment request:', error);
@@ -1889,7 +2256,12 @@ app.post(
           .where(eq(availabilitySlots.id, parsed.data.newSlotId))
           .for('update');
 
-        if (!newSlot || newSlot.alumniUserId !== appt.alumniUserId || newSlot.isBooked) {
+        if (
+          !newSlot ||
+          newSlot.alumniUserId !== appt.alumniUserId ||
+          newSlot.isBooked ||
+          newSlot.isUnavailable
+        ) {
           throw new Error('SLOT_UNAVAILABLE');
         }
 
@@ -1980,7 +2352,13 @@ app.get(
         return;
       }
 
-      const window = computeMeetingWindow(appt.scheduledDate, appt.startTime, appt.endTime);
+      const tzOffset = parseTzOffset(req.query['tzOffset']);
+      const window = computeMeetingWindow(
+        appt.scheduledDate,
+        appt.startTime,
+        appt.endTime,
+        tzOffset,
+      );
       const counterpartId =
         appt.studentUserId === authUser.id ? appt.alumniUserId : appt.studentUserId;
       const [counterpart] = await db

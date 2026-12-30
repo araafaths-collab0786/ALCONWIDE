@@ -243,29 +243,34 @@ export function AlumniDetailModal({
                           <div className="flex flex-wrap gap-2.5">
                             {daySlots.map((slot) => {
                               const isSelected = selectedSlotId === slot.id;
-                              const unavailable = slot.isBooked || slot.requestedByMe;
+                              const disabled =
+                                slot.isBooked || Boolean(slot.isUnavailable) || slot.requestedByMe;
                               return (
                                 <button
                                   key={slot.id}
                                   type="button"
-                                  disabled={unavailable}
+                                  disabled={disabled}
                                   onClick={() => setSelectedSlotId(slot.id)}
                                   className={`px-4 py-2 rounded-lg text-xs font-medium border transition-colors tabular-nums ${
                                     slot.isBooked
                                       ? 'border-[#D9BFA6] bg-[#EFE2D4] text-[#8E7068] line-through cursor-not-allowed'
-                                      : slot.requestedByMe
-                                        ? 'border-[#0F3D3A]/40 bg-[#0F3D3A]/10 text-[#0F3D3A] cursor-not-allowed'
-                                        : isSelected
-                                          ? 'border-[#6C151E] bg-[#6C151E] text-[#F5DABF] cursor-pointer'
-                                          : 'border-[#0F3D3A]/50 bg-white/70 text-[#0F3D3A] hover:border-[#6C151E] hover:text-[#6C151E] cursor-pointer'
+                                      : slot.isUnavailable
+                                        ? 'border-[#D9BFA6] bg-[#F2E5D8] text-[#8E7068] cursor-not-allowed'
+                                        : slot.requestedByMe
+                                          ? 'border-[#0F3D3A]/40 bg-[#0F3D3A]/10 text-[#0F3D3A] cursor-not-allowed'
+                                          : isSelected
+                                            ? 'border-[#6C151E] bg-[#6C151E] text-[#F5DABF] cursor-pointer'
+                                            : 'border-[#0F3D3A]/50 bg-white/70 text-[#0F3D3A] hover:border-[#6C151E] hover:text-[#6C151E] cursor-pointer'
                                   }`}
                                 >
                                   {slot.startTime}–{slot.endTime}
                                   {slot.isBooked
                                     ? ' (Booked)'
-                                    : slot.requestedByMe
-                                      ? ' (Pending)'
-                                      : ''}
+                                    : slot.isUnavailable
+                                      ? ' (Unavailable)'
+                                      : slot.requestedByMe
+                                        ? ' (Pending)'
+                                        : ''}
                                 </button>
                               );
                             })}

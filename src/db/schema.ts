@@ -139,6 +139,7 @@ export const availabilitySlots = pgTable(
     startTime: text('start_time').notNull(), // HH:MM (24h)
     endTime: text('end_time').notNull(), // HH:MM (24h)
     isBooked: boolean('is_booked').default(false).notNull(),
+    isUnavailable: boolean('is_unavailable').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (table) => [

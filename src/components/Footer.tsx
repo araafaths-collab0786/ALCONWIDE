@@ -42,10 +42,18 @@ export function Footer({ user, onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => onNavigate(user?.role === 'student' ? 'explore' : 'auth')}
+                  onClick={() =>
+                    onNavigate(
+                      user?.role === 'student'
+                        ? 'explore'
+                        : user?.role === 'alumni'
+                          ? 'connections'
+                          : 'auth',
+                    )
+                  }
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Explore Alumni
+                  {user?.role === 'alumni' ? 'Connections' : 'Explore Alumni'}
                 </button>
               </li>
               <li>

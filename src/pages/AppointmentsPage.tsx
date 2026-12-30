@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, CheckCircle2, MessageSquare, Trash2, Video, X } from 'lucide-react';
+import { Calendar, CheckCircle2, MessageSquare, Pencil, Trash2, Video, X } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import type {
@@ -10,6 +10,8 @@ import type {
   NotificationItem,
 } from '../types.ts';
 import { Avatar } from '../components/Avatar.tsx';
+import { StudentDetailModal } from '../components/StudentDetailModal.tsx';
+import { AlumniDetailModal } from './AlumniDetailModal.tsx';
 
 interface AppointmentsPageProps {
   user: AuthUser;
@@ -54,19 +56,33 @@ export function AppointmentsPage({
   const [draftTimes, setDraftTimes] = useState<Array<{ startTime: string; endTime: string }>>([
     { startTime: '10:00', endTime: '10:45' },
   ]);
+  const [editingSlotId, setEditingSlotId] = useState<number | null>(null);
+  const [editSlotForm, setEditSlotForm] = useState({
+    slotDate: todayIso(),
+    startTime: '10:00',
+    endTime: '10:45',
+  });
+  const [requestStatusFilter, setRequestStatusFilter] = useState<
+    'all' | 'pending' | 'confirmed' | 'rejected' | 'cancelled' | 'completed'
+  >('all');
 
   // Student reschedule modal
   const [rescheduleTarget, setRescheduleTarget] = useState<ConfirmedAppointmentItem | null>(null);
   const [rescheduleSlots, setRescheduleSlots] = useState<AvailabilitySlot[]>([]);
   const [selectedNewSlotId, setSelectedNewSlotId] = useState<number | null>(null);
 
+  // Connected profile detail modals
+  const [profileStudentId, setProfileStudentId] = useState<number | null>(null);
+  const [profileAlumnusId, setProfileAlumnusId] = useState<number | null>(null);
+
   const loadAll = async () => {
     try {
+      const tzOffset = new Date().getTimezoneOffset();
       const [apptRes, notifRes] = await Promise.all([
         apiRequest<{
           requests: AppointmentRequestItem[];
           confirmed: ConfirmedAppointmentItem[];
-        }>('/api/appointments'),
+        }>(`/api/appointments?tzOffset=${tzOffset}`),
         apiRequest<{ notifications: NotificationItem[] }>('/api/notifications'),
       ]);
       setRequests(apptRes.requests);
@@ -178,7 +194,7 @@ export function AppointmentsPage({
       const detail = await apiRequest<{ slots: AvailabilitySlot[] }>(
         `/api/alumni/${appt.alumniUserId}`,
       );
-      setRescheduleSlots(detail.slots.filter((s) => !s.isBooked));
+      setRescheduleSlots(detail.slots.filter((s) => !s.isBooked && !s.isUnavailable));
     } catch {
       setRescheduleSlots([]);
     }
@@ -241,8 +257,61 @@ export function AppointmentsPage({
     }
   };
 
+  const handleToggleUnavailable = async (slot: AvailabilitySlot) => {
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/availability/${slot.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ isUnavailable: !slot.isUnavailable }),
+      });
+      setFeedback({
+        type: 'success',
+        text: slot.isUnavailable
+          ? 'Slot is now available for student bookings.'
+          : 'Slot marked unavailable. Students cannot book it.',
+      });
+      await loadAll();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update slot availability.',
+      });
+    }
+  };
+
+  const handleStartEditSlot = (slot: AvailabilitySlot) => {
+    setEditingSlotId(slot.id);
+    setEditSlotForm({
+      slotDate: slot.slotDate,
+      startTime: slot.startTime,
+      endTime: slot.endTime,
+    });
+  };
+
+  const handleSaveEditSlot = async (slotId: number) => {
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/availability/${slotId}`, {
+        method: 'PUT',
+        body: JSON.stringify(editSlotForm),
+      });
+      setEditingSlotId(null);
+      setFeedback({ type: 'success', text: 'Availability slot updated.' });
+      await loadAll();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Could not update slot.',
+      });
+    }
+  };
+
   const pendingCount = requests.filter((r) => r.status === 'pending').length;
   const unreadCount = notifs.filter((n) => !n.isRead).length;
+  const filteredRequests =
+    requestStatusFilter === 'all'
+      ? requests
+      : requests.filter((r) => r.status === requestStatusFilter);
 
   return (
     <section className="max-w-7xl mx-auto px-5 sm:px-8 py-12">
@@ -333,9 +402,17 @@ export function AppointmentsPage({
                     <Avatar name={appt.counterpartName} src={appt.counterpartAvatar} size="md" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                        <h3 className="font-serif text-xl font-semibold text-[#2B1714]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isAlumni
+                              ? setProfileStudentId(appt.studentUserId)
+                              : setProfileAlumnusId(appt.alumniUserId)
+                          }
+                          className="font-serif text-xl font-semibold text-[#2B1714] hover:text-[#6C151E] hover:underline text-left cursor-pointer"
+                        >
                           {appt.counterpartName}
-                        </h3>
+                        </button>
                         <span className={`text-xs font-semibold ${statusMeta.colorClass}`}>
                           {statusMeta.label}
                         </span>
@@ -403,15 +480,43 @@ export function AppointmentsPage({
           )}
         </div>
       ) : tab === 'requests' ? (
-        <div className="mt-8 space-y-4">
-          {requests.length === 0 ? (
+        <div className="mt-8 space-y-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'pending', label: 'Pending' },
+                { id: 'confirmed', label: 'Confirmed' },
+                { id: 'rejected', label: 'Rejected' },
+                { id: 'cancelled', label: 'Cancelled' },
+                { id: 'completed', label: 'Completed' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setRequestStatusFilter(f.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  requestStatusFilter === f.id
+                    ? 'bg-[#6C151E] border-[#6C151E] text-[#F5DABF]'
+                    : 'bg-[#FBF3EA] border-[#D8B693] text-[#4A2527] hover:border-[#0F3D3A]'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredRequests.length === 0 ? (
             <div className="bg-[#FAF0E4] border border-[#D8B693] rounded-2xl p-12 text-center">
               <p className="font-serif text-xl font-semibold text-[#0F3D3A]">
-                No appointment requests yet
+                {requests.length === 0
+                  ? 'No appointment requests yet'
+                  : `No ${requestStatusFilter} requests found`}
               </p>
             </div>
           ) : (
-            requests.map((req) => {
+            filteredRequests.map((req) => {
               const statusMeta = STATUS_LABEL[req.status] ?? STATUS_LABEL['pending'];
               return (
                 <article
@@ -422,9 +527,17 @@ export function AppointmentsPage({
                     <Avatar name={req.counterpartName} src={req.counterpartAvatar} size="md" />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-baseline gap-x-3">
-                        <h3 className="font-serif text-xl font-semibold text-[#2B1714]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isAlumni
+                              ? setProfileStudentId(req.studentUserId)
+                              : setProfileAlumnusId(req.alumniUserId)
+                          }
+                          className="font-serif text-xl font-semibold text-[#2B1714] hover:text-[#6C151E] hover:underline text-left cursor-pointer"
+                        >
                           {req.counterpartName}
-                        </h3>
+                        </button>
                         <span className={`text-xs font-semibold ${statusMeta.colorClass}`}>
                           {statusMeta.label}
                         </span>
@@ -559,31 +672,103 @@ export function AppointmentsPage({
                 <p className="py-6 text-sm text-[#5C403B]">No availability slots posted yet.</p>
               ) : (
                 mySlots.map((slot) => (
-                  <div
-                    key={slot.id}
-                    className="py-3.5 flex items-center justify-between gap-4"
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-[#2B1714] tabular-nums">
-                        {slot.slotDate} · {slot.startTime}–{slot.endTime}
-                      </p>
-                      {slot.isBooked && slot.booking ? (
-                        <p className="text-xs text-[#6C151E] mt-0.5">
-                          Booked by {slot.booking.studentName} · {slot.booking.topic}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-[#0F3D3A] mt-0.5">Available for booking</p>
-                      )}
-                    </div>
-                    {!slot.isBooked && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSlot(slot.id)}
-                        aria-label="Delete slot"
-                        className="p-2 rounded-lg text-[#6C151E] hover:bg-[#6C151E]/10 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                  <div key={slot.id} className="py-3.5 space-y-3">
+                    {editingSlotId === slot.id ? (
+                      <div className="bg-[#FAF0E4] border border-[#CFA985] rounded-xl p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <input
+                            type="date"
+                            value={editSlotForm.slotDate}
+                            min={todayIso()}
+                            onChange={(e) =>
+                              setEditSlotForm({ ...editSlotForm, slotDate: e.target.value })
+                            }
+                            className="rounded-lg border border-[#CFA985] bg-white/90 px-3 py-2 text-xs tabular-nums"
+                          />
+                          <input
+                            type="time"
+                            value={editSlotForm.startTime}
+                            onChange={(e) =>
+                              setEditSlotForm({ ...editSlotForm, startTime: e.target.value })
+                            }
+                            className="rounded-lg border border-[#CFA985] bg-white/90 px-3 py-2 text-xs tabular-nums"
+                          />
+                          <input
+                            type="time"
+                            value={editSlotForm.endTime}
+                            onChange={(e) =>
+                              setEditSlotForm({ ...editSlotForm, endTime: e.target.value })
+                            }
+                            className="rounded-lg border border-[#CFA985] bg-white/90 px-3 py-2 text-xs tabular-nums"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingSlotId(null)}
+                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#5C403B] hover:bg-[#EED3B7] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEditSlot(slot.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#0F3D3A] text-[#F5DABF] text-xs font-semibold hover:bg-[#0A2B29] cursor-pointer"
+                          >
+                            Save Changes
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p
+                            className={`text-sm font-semibold tabular-nums ${
+                              slot.isUnavailable ? 'text-[#8E7068] line-through' : 'text-[#2B1714]'
+                            }`}
+                          >
+                            {slot.slotDate} · {slot.startTime}–{slot.endTime}
+                          </p>
+                          {slot.isBooked && slot.booking ? (
+                            <p className="text-xs text-[#6C151E] mt-0.5">
+                              Booked by {slot.booking.studentName} · {slot.booking.topic}
+                            </p>
+                          ) : slot.isUnavailable ? (
+                            <p className="text-xs text-[#8B5A00] mt-0.5">
+                              Marked unavailable (hidden from new bookings)
+                            </p>
+                          ) : (
+                            <p className="text-xs text-[#0F3D3A] mt-0.5">Available for booking</p>
+                          )}
+                        </div>
+                        {!slot.isBooked && (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleUnavailable(slot)}
+                              className="px-3 py-1.5 rounded-lg border border-[#CFA985] text-[11px] font-semibold text-[#2B1714] hover:border-[#0F3D3A] hover:text-[#0F3D3A] transition-colors cursor-pointer"
+                            >
+                              {slot.isUnavailable ? 'Mark Available' : 'Mark Unavailable'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditSlot(slot)}
+                              aria-label="Edit slot"
+                              className="p-2 rounded-lg text-[#0F3D3A] hover:bg-[#0F3D3A]/10 transition-colors cursor-pointer"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSlot(slot.id)}
+                              aria-label="Delete slot"
+                              className="p-2 rounded-lg text-[#6C151E] hover:bg-[#6C151E]/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 ))
@@ -664,6 +849,32 @@ export function AppointmentsPage({
             </button>
           </div>
         </div>
+      )}
+
+      {profileStudentId !== null && (
+        <StudentDetailModal
+          studentUserId={profileStudentId}
+          onClose={() => setProfileStudentId(null)}
+          onStartChat={(id) => {
+            setProfileStudentId(null);
+            onStartChat(id);
+          }}
+        />
+      )}
+
+      {profileAlumnusId !== null && (
+        <AlumniDetailModal
+          alumniUserId={profileAlumnusId}
+          currentUser={user}
+          onClose={() => setProfileAlumnusId(null)}
+          onStartChat={(id) => {
+            setProfileAlumnusId(null);
+            onStartChat(id);
+          }}
+          onRequestSent={() => {
+            loadAll();
+          }}
+        />
       )}
     </section>
   );

@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { apiRequest } from '../lib/api.ts';
 import { signInWithGoogle } from '../lib/firebase.ts';
 import { useAuth } from '../context/AuthContext.tsx';
+import { AddCollegeModal } from '../components/AddCollegeModal.tsx';
 import type { AuthUser, CollegeOption, UserRole } from '../types.ts';
 
 interface AuthPageProps {
@@ -18,6 +20,8 @@ export function AuthPage({
   const { setSession } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [colleges, setColleges] = useState<CollegeOption[]>([]);
+  const [useCustomCollege, setUseCustomCollege] = useState(false);
+  const [showAddCollege, setShowAddCollege] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -227,22 +231,65 @@ export function AuthPage({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-[#2B1714] mb-1.5">
-                  College Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  list="college-options"
-                  value={signupForm.collegeName}
-                  onChange={(e) => setSignupForm({ ...signupForm, collegeName: e.target.value })}
-                  className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
-                />
-                <datalist id="college-options">
-                  {colleges.map((c) => (
-                    <option key={c.id} value={c.name} />
-                  ))}
-                </datalist>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-sm font-medium text-[#2B1714]">
+                    College Name
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCollege(true)}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#6C151E] hover:underline cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add College
+                  </button>
+                </div>
+                {!useCustomCollege && colleges.length > 0 ? (
+                  <select
+                    required
+                    value={signupForm.collegeName}
+                    onChange={(e) => {
+                      if (e.target.value === '__other__') {
+                        setUseCustomCollege(true);
+                        setSignupForm({ ...signupForm, collegeName: '' });
+                      } else {
+                        setSignupForm({ ...signupForm, collegeName: e.target.value });
+                      }
+                    }}
+                    className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
+                  >
+                    {colleges.map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name}
+                        {c.city ? ` (${c.city})` : ''}
+                      </option>
+                    ))}
+                    <option value="__other__">+ Register a different college</option>
+                  </select>
+                ) : (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Enter your official college name"
+                      value={signupForm.collegeName}
+                      onChange={(e) => setSignupForm({ ...signupForm, collegeName: e.target.value })}
+                      className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
+                    />
+                    {colleges.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUseCustomCollege(false);
+                          setSignupForm({ ...signupForm, collegeName: colleges[0].name });
+                        }}
+                        className="text-xs font-medium text-[#0F3D3A] hover:underline cursor-pointer"
+                      >
+                        Choose from registered colleges
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -463,23 +510,72 @@ export function AuthPage({
                   </div>
 
                   <div>
-                    <label htmlFor="su-college" className="block text-sm font-medium text-[#2B1714] mb-1.5">
-                      College Name
-                    </label>
-                    <input
-                      id="su-college"
-                      type="text"
-                      required
-                      list="signup-colleges"
-                      value={signupForm.collegeName}
-                      onChange={(e) => setSignupForm({ ...signupForm, collegeName: e.target.value })}
-                      className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
-                    />
-                    <datalist id="signup-colleges">
-                      {colleges.map((c) => (
-                        <option key={c.id} value={c.name} />
-                      ))}
-                    </datalist>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label htmlFor="su-college" className="block text-sm font-medium text-[#2B1714]">
+                        College Name
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddCollege(true)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#6C151E] hover:underline cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add College
+                      </button>
+                    </div>
+                    {!useCustomCollege && colleges.length > 0 ? (
+                      <select
+                        id="su-college"
+                        required
+                        value={signupForm.collegeName}
+                        onChange={(e) => {
+                          if (e.target.value === '__other__') {
+                            setUseCustomCollege(true);
+                            setSignupForm({ ...signupForm, collegeName: '' });
+                          } else {
+                            setSignupForm({ ...signupForm, collegeName: e.target.value });
+                          }
+                        }}
+                        className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
+                      >
+                        {colleges.map((c) => (
+                          <option key={c.id} value={c.name}>
+                            {c.name}
+                            {c.city ? ` (${c.city})` : ''}
+                          </option>
+                        ))}
+                        <option value="__other__">+ Register a different college</option>
+                      </select>
+                    ) : (
+                      <div className="space-y-2">
+                        <input
+                          id="su-college"
+                          type="text"
+                          required
+                          placeholder="Enter your official college name"
+                          value={signupForm.collegeName}
+                          onChange={(e) =>
+                            setSignupForm({ ...signupForm, collegeName: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-[#CFA985] bg-white/80 px-3.5 py-2.5 text-sm"
+                        />
+                        {colleges.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUseCustomCollege(false);
+                              setSignupForm({ ...signupForm, collegeName: colleges[0].name });
+                            }}
+                            className="text-xs font-medium text-[#0F3D3A] hover:underline cursor-pointer"
+                          >
+                            Choose from registered colleges
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <p className="mt-1 text-xs text-[#5C403B]">
+                      You will strictly see alumni and connections from this college.
+                    </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -534,6 +630,20 @@ export function AuthPage({
           )}
         </div>
       </div>
+
+      {showAddCollege && (
+        <AddCollegeModal
+          onClose={() => setShowAddCollege(false)}
+          onAdded={(created) => {
+            setShowAddCollege(false);
+            setUseCustomCollege(false);
+            setColleges((prev) =>
+              prev.some((c) => c.id === created.id) ? prev : [...prev, created],
+            );
+            setSignupForm((prev) => ({ ...prev, collegeName: created.name }));
+          }}
+        />
+      )}
     </section>
   );
 }
