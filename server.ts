@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cookieParser from 'cookie-parser';
-import dotenv from 'dotenv';
 import { Server as SocketIOServer } from 'socket.io';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { db } from './src/db/index.ts';
@@ -56,8 +56,6 @@ import {
   verifyCsrfForCookieMutation,
 } from './src/middleware/auth.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2678,6 +2676,29 @@ app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, re
   } catch (error) {
     console.error('Failed to mark notifications read:', error);
     res.status(500).json({ error: 'Unable to update notifications.' });
+  }
+});
+
+// Ensure unmatched /api routes and API errors always return JSON
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (!req.path.startsWith('/api')) {
+    next(err);
+    return;
+  }
+  const syntaxErr = err as { type?: string; status?: number };
+  if (syntaxErr?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Invalid JSON request body.' });
+    return;
+  }
+  console.error('Unhandled API error:', err);
+  if (!res.headersSent) {
+    res.status(syntaxErr?.status && syntaxErr.status >= 400 && syntaxErr.status < 600 ? syntaxErr.status : 500).json({
+      error: 'An unexpected server error occurred. Please try again.',
+    });
   }
 });
 

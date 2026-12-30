@@ -38,14 +38,29 @@ export async function apiRequest<T>(
   });
 
   const contentType = response.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await response.json() : null;
+  const isJson = contentType.includes('application/json');
+  const data = isJson ? await response.json().catch(() => null) : null;
 
   if (!response.ok) {
-    const msg =
+    let msg =
       data && typeof data === 'object' && typeof data.error === 'string'
         ? data.error
-        : 'Something went wrong. Please try again.';
+        : '';
+    if (!msg) {
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        msg = 'The server is temporarily unavailable. Please wait a moment and try again.';
+      } else {
+        msg = `Request failed (${response.status}). Please try again.`;
+      }
+    }
     throw new ApiError(msg, response.status);
+  }
+
+  if (!isJson || data === null) {
+    throw new ApiError(
+      'Unable to reach the server API right now. Please refresh and try again.',
+      response.status || 502,
+    );
   }
 
   return data as T;

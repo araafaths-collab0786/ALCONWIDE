@@ -20,6 +20,8 @@ export function AuthPage({
   const { setSession } = useAuth();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [colleges, setColleges] = useState<CollegeOption[]>([]);
+  const [collegesError, setCollegesError] = useState<string | null>(null);
+  const [collegesLoading, setCollegesLoading] = useState(true);
   const [useCustomCollege, setUseCustomCollege] = useState(false);
   const [showAddCollege, setShowAddCollege] = useState(false);
   const [error, setError] = useState('');
@@ -57,10 +59,34 @@ export function AuthPage({
     }));
   }, [initialRole]);
 
+  const loadColleges = async (retriesLeft = 1) => {
+    setCollegesLoading(true);
+    setCollegesError(null);
+    try {
+      const res = await apiRequest<{ colleges: CollegeOption[] }>('/api/public/showcase');
+      const list = Array.isArray(res.colleges) ? res.colleges : [];
+      setColleges(list);
+      setSignupForm((prev) => {
+        if (list.length > 0 && !list.some((c) => c.name === prev.collegeName)) {
+          return { ...prev, collegeName: list[0].name };
+        }
+        return prev;
+      });
+    } catch {
+      if (retriesLeft > 0) {
+        setTimeout(() => {
+          loadColleges(retriesLeft - 1);
+        }, 1200);
+        return;
+      }
+      setCollegesError('Could not load the college list right now.');
+    } finally {
+      setCollegesLoading(false);
+    }
+  };
+
   useEffect(() => {
-    apiRequest<{ colleges: CollegeOption[] }>('/api/public/showcase')
-      .then((res) => setColleges(res.colleges))
-      .catch(() => {});
+    loadColleges(1);
   }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -176,14 +202,29 @@ export function AuthPage({
           </p>
           <div className="mt-8 pt-6 border-t border-[#1F5652] space-y-3 text-sm text-[#F5DABF]/90">
             <p>Partner colleges currently listed:</p>
-            <ul className="space-y-1.5 text-xs text-[#F5DABF]/80">
-              {colleges.map((c) => (
-                <li key={c.id}>
-                  {c.name}
-                  {c.city ? ` · ${c.city}` : ''}
-                </li>
-              ))}
-            </ul>
+            {collegesLoading && colleges.length === 0 ? (
+              <p className="text-xs text-[#F5DABF]/65">Loading partner colleges…</p>
+            ) : collegesError && colleges.length === 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs text-[#F5DABF]/75">{collegesError}</p>
+                <button
+                  type="button"
+                  onClick={() => loadColleges(0)}
+                  className="text-xs font-semibold underline text-[#F5DABF] hover:text-white cursor-pointer"
+                >
+                  Retry loading colleges
+                </button>
+              </div>
+            ) : (
+              <ul className="space-y-1.5 text-xs text-[#F5DABF]/80">
+                {colleges.map((c) => (
+                  <li key={c.id}>
+                    {c.name}
+                    {c.city ? ` · ${c.city}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
 
