@@ -1,3 +1,5 @@
+import { handleLocalApiRequest, LocalApiError } from './local-backend.ts';
+
 let inMemoryToken: string | null = null;
 
 export function setInMemoryToken(token: string | null) {
@@ -20,6 +22,9 @@ const API_BASE_URL = (
   (import.meta.env['VITE_API_BASE_URL'] as string | undefined) || ''
 ).replace(/\/+$/, '');
 
+export const USE_REMOTE_BACKEND =
+  (import.meta.env['VITE_USE_BACKEND'] as string | undefined) === 'true';
+
 export function getApiBaseUrl(): string {
   return API_BASE_URL;
 }
@@ -29,6 +34,20 @@ export async function apiRequest<T>(
   options: RequestInit = {},
   overrideToken?: string,
 ): Promise<T> {
+  if (!USE_REMOTE_BACKEND) {
+    try {
+      return await handleLocalApiRequest<T>(path, options, overrideToken);
+    } catch (err) {
+      if (err instanceof LocalApiError) {
+        throw new ApiError(err.message, err.status);
+      }
+      throw new ApiError(
+        err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+        500,
+      );
+    }
+  }
+
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'AlconWide');
   const token = overrideToken ?? inMemoryToken;
@@ -40,11 +59,19 @@ export async function apiRequest<T>(
   }
 
   const url = /^https?:\/\//i.test(path) ? path : `${API_BASE_URL}${path}`;
-  const response = await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(
+      'Cannot connect to the backend server right now. Please check your connection or backend CORS/URL settings.',
+      0,
+    );
+  }
 
   const contentType = response.headers.get('content-type') || '';
   const isJson = contentType.includes('application/json');

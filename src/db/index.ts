@@ -15,9 +15,12 @@ export const createPool = () => {
     const rawPort = process.env['SQL_PORT'] || process.env['PGPORT'];
     const port = rawPort ? Number(rawPort) : undefined;
     const isUnixSocket = Boolean(host && host.startsWith('/'));
+    const isRailwayPublicProxy = Boolean(host && /\.rlwy\.net$/i.test(host));
     const useSsl =
       !isUnixSocket &&
-      (process.env['PGSSLMODE'] === 'require' || process.env['SQL_SSL'] === 'true');
+      (process.env['PGSSLMODE'] === 'require' ||
+        process.env['SQL_SSL'] === 'true' ||
+        isRailwayPublicProxy);
 
     global._postgresPool = new Pool({
       host,

@@ -90,6 +90,7 @@ function isAllowedOrigin(
   if (!origin) return true;
   const normalized = origin.replace(/\/+$/, '');
   if (allowedOrigins.has(normalized)) return true;
+  if (/^https:\/\/alconwide(-[a-z0-9-]+)?\.vercel\.app$/i.test(normalized)) return true;
   const host = (headers['x-forwarded-host'] as string | undefined) || headers.host;
   try {
     const originHost = new URL(normalized).host;
@@ -357,12 +358,23 @@ io.on('connection', (socket) => {
 // Health Check & Public Routes (Landing Page showcase & contact form)
 // =========================================================================
 app.get('/api/health', async (_req: Request, res: Response) => {
+  const configured = Boolean(
+    (process.env['SQL_HOST'] && process.env['SQL_DB_NAME']) ||
+      (process.env['PGHOST'] && process.env['PGDATABASE']),
+  );
   try {
     await db.execute(sql`SELECT 1`);
-    res.json({ ok: true, db: 'connected' });
+    res.json({ ok: true, db: 'connected', configured });
   } catch (error) {
     console.error('Health check DB error:', error);
-    res.status(503).json({ ok: false, db: 'unavailable' });
+    res.status(503).json({
+      ok: false,
+      db: 'unavailable',
+      configured,
+      hint: configured
+        ? 'Database host is configured but unreachable or tables are not initialized.'
+        : 'Link a PostgreSQL service on Railway (PGHOST, PGPORT, PGUSER, PGPASSWORD, PGDATABASE).',
+    });
   }
 });
 

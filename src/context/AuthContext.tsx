@@ -1,13 +1,26 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { apiRequest, getApiBaseUrl, getInMemoryToken, setInMemoryToken } from '../lib/api.ts';
+import {
+  apiRequest,
+  getApiBaseUrl,
+  getInMemoryToken,
+  setInMemoryToken,
+  USE_REMOTE_BACKEND,
+} from '../lib/api.ts';
+import { localEvents } from '../lib/local-backend.ts';
 import { firebaseSignOut } from '../lib/firebase.ts';
 import type { AuthUser } from '../types.ts';
+
+interface RealtimeClient {
+  on: (event: string, listener: (...args: any[]) => void) => unknown;
+  off: (event: string, listener: (...args: any[]) => void) => unknown;
+  emit: (event: string, ...args: any[]) => unknown;
+}
 
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  socket: Socket | null;
+  socket: RealtimeClient | null;
   unreadNotifications: number;
   unreadMessages: number;
   setSession: (token: string | null, user: AuthUser | null) => void;
@@ -24,7 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<RealtimeClient | null>(null);
   const socketRef = useRef<Socket | null>(null);
 
   const refreshMe = useCallback(async () => {
@@ -60,6 +73,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (!USE_REMOTE_BACKEND) {
+      const onNotif = () => refreshMe();
+      const onMsg = (msg: { senderUserId?: number }) => {
+        if (msg && msg.senderUserId !== user.id) {
+          setUnreadMessages((prev) => prev + 1);
+        }
+      };
+      localEvents.on('notification:new', onNotif);
+      localEvents.on('message:new', onMsg as (payload: unknown) => void);
+      setSocket(localEvents as RealtimeClient);
+      return () => {
+        localEvents.off('notification:new', onNotif);
+        localEvents.off('message:new', onMsg as (payload: unknown) => void);
+      };
+    }
+
     const token = getInMemoryToken();
     const socketOrigin = getApiBaseUrl() || window.location.origin;
     const s = io(socketOrigin, {
@@ -85,7 +114,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       s.disconnect();
       socketRef.current = null;
     };
-  }, [user?.id]);
+  }, [user?.id, refreshMe]);
 
   const setSession = useCallback((token: string | null, nextUser: AuthUser | null) => {
     setInMemoryToken(token);
