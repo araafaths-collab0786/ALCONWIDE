@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { apiRequest, getInMemoryToken, setInMemoryToken } from '../lib/api.ts';
+import { apiRequest, getApiBaseUrl, getInMemoryToken, setInMemoryToken } from '../lib/api.ts';
 import { firebaseSignOut } from '../lib/firebase.ts';
 import type { AuthUser } from '../types.ts';
 
@@ -61,7 +61,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const token = getInMemoryToken();
-    const s = io(window.location.origin, {
+    const socketOrigin = getApiBaseUrl() || window.location.origin;
+    const s = io(socketOrigin, {
       withCredentials: true,
       auth: token ? { token } : undefined,
       transports: ['websocket', 'polling'],

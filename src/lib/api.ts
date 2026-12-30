@@ -16,6 +16,14 @@ export class ApiError extends Error {
   }
 }
 
+const API_BASE_URL = (
+  (import.meta.env['VITE_API_BASE_URL'] as string | undefined) || ''
+).replace(/\/+$/, '');
+
+export function getApiBaseUrl(): string {
+  return API_BASE_URL;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
@@ -31,7 +39,8 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, {
+  const url = /^https?:\/\//i.test(path) ? path : `${API_BASE_URL}${path}`;
+  const response = await fetch(url, {
     ...options,
     headers,
     credentials: 'include',

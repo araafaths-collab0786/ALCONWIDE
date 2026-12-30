@@ -68,31 +68,57 @@ app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
+const extraAllowedOrigins = (process.env['ALLOWED_ORIGINS'] || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 const allowedOrigins = new Set(
-  [process.env['APP_URL'], 'http://localhost:3000', 'http://127.0.0.1:3000'].filter(
-    (v): v is string => Boolean(v),
-  ),
+  [
+    process.env['APP_URL']?.replace(/\/+$/, ''),
+    process.env['FRONTEND_URL']?.replace(/\/+$/, ''),
+    ...extraAllowedOrigins,
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ].filter((v): v is string => Boolean(v)),
 );
+
+function isAllowedOrigin(
+  origin: string | undefined,
+  headers: http.IncomingHttpHeaders,
+): boolean {
+  if (!origin) return true;
+  const normalized = origin.replace(/\/+$/, '');
+  if (allowedOrigins.has(normalized)) return true;
+  const host = (headers['x-forwarded-host'] as string | undefined) || headers.host;
+  try {
+    const originHost = new URL(normalized).host;
+    return Boolean(host && originHost === host);
+  } catch {
+    return false;
+  }
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin, req.headers)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(origin && !isAllowedOrigin(origin, req.headers) ? 403 : 204).end();
+    return;
+  }
+  next();
+});
 
 const httpServer = http.createServer(app);
 const io = new SocketIOServer(httpServer, {
   allowRequest: (req, callback) => {
-    const origin = req.headers.origin;
-    if (!origin) {
-      callback(null, true);
-      return;
-    }
-    if (allowedOrigins.has(origin)) {
-      callback(null, true);
-      return;
-    }
-    const host = (req.headers['x-forwarded-host'] as string | undefined) || req.headers.host;
-    try {
-      const originHost = new URL(origin).host;
-      callback(null, Boolean(host && originHost === host));
-    } catch {
-      callback(null, false);
-    }
+    callback(null, isAllowedOrigin(req.headers.origin, req.headers));
   },
 });
 
@@ -328,8 +354,18 @@ io.on('connection', (socket) => {
 });
 
 // =========================================================================
-// Public Routes (Landing Page showcase & contact form)
+// Health Check & Public Routes (Landing Page showcase & contact form)
 // =========================================================================
+app.get('/api/health', async (_req: Request, res: Response) => {
+  try {
+    await db.execute(sql`SELECT 1`);
+    res.json({ ok: true, db: 'connected' });
+  } catch (error) {
+    console.error('Health check DB error:', error);
+    res.status(503).json({ ok: false, db: 'unavailable' });
+  }
+});
+
 app.get('/api/public/showcase', async (req: Request, res: Response) => {
   try {
     const { token } = extractTokenFromRequest(req);
