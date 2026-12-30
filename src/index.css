@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bordeaux: #6C151E;
+  --color-bordeaux-dark: #520F16;
+  --color-bordeaux-soft: #8B222D;
+  --color-deep-green: #0F3D3A;
+  --color-deep-green-dark: #0A2B29;
+  --color-deep-green-soft: #1B5450;
+  --color-cream: #F5DABF;
+  --color-cream-light: #FAF0E4;
+  --color-cream-card: #FBF3EA;
+  --color-cream-muted: #E9C6A3;
+  --color-ink: #2B1714;
+  --color-ink-muted: #5C403B;
+
+  --font-serif: "Playfair Display", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #F5DABF;
+    color: #2B1714;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+  }
+
+  button, a, select, input, textarea {
+    outline-color: #6C151E;
+  }
+
+  :focus-visible {
+    outline: 2px solid #6C151E;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Alcon Wide",
+  "description": "One College. Many Journeys. Endless Opportunities. A collegiate alumni mentorship platform connecting students with verified alumni for career guidance, 1-on-1 appointments, private chat, and scheduled video calls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
